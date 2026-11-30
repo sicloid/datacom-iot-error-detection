@@ -116,7 +116,7 @@ All shared logic is factored into `common/` while the three network nodes remain
 - `common/error_injection.py` — `inject_none()`, `inject_bit_flip()`, `inject_char_substitution()`, `inject_char_insertion()`, and `inject_error()`.
 - `client1.py`, `server.py`, `client2.py` — Standalone TCP programs supporting both interactive menus and non-interactive CLI flags.
 - `run_demo.py` — Spawns all three programs as real, separate OS subprocesses over localhost TCP and prints the end-to-end comparison table.
-- `tests/test_algorithms.py` and `tests/test_integration.py` — 31 automated unit and integration tests including a 200-trial statistical benchmark.
+- `tests/test_algorithms.py` and `tests/test_integration.py` — 36 automated unit and integration tests including a 200-trial statistical benchmark.
 
 ### 3.2 Key Socket Programming & Framing Code
 
@@ -277,7 +277,7 @@ $$\text{Codeword positions } [1, 2, 3, 4, 5, 6, 7] = [p_1,\; p_2,\; d_1,\; p_3,\
   3. **Decision & Correction Logic:**
      - $S = 0$ for all nibbles $\implies$ `DATA OK` / `NO CORRECTION NEEDED`.
      - $S \in \{3, 5, 6, 7\}$ maps directly to the corrupted data bit: $3 \to d_1$, $5 \to d_2$, $6 \to d_3$, $7 \to d_4$.
-       - If **1 nibble** has $S \in \{3, 5, 6, 7\}$: flips that exact bit and reports `ERROR DETECTED` / `CORRECTED (Single-bit error fixed)`.
+       - If **1 nibble** has $S \in \{3, 5, 6, 7\}$: flips that exact bit and reports `ERROR DETECTED` / `CORRECTED (Single-bit correction applied; exact if <=1 bit error in nibble)`.
        - If **multiple nibbles** have $S \in \{3, 5, 6, 7\}$: attempts per-nibble flip but conservatively reports `ERROR DETECTED` / `PARTIAL/UNVERIFIED (Multiple nibbles affected)`.
      - If any nibble yields $S \in \{1, 2, 4\}$ (a parity-bit position): since parity bits are transmitted separately and unmodified, this mathematically proves a **multi-bit error within that 4-bit data nibble**, reporting `ERROR DETECTED` / `UNCORRECTABLE (Multi-bit error in nibble)`.
 
@@ -367,7 +367,7 @@ Inspecting the **Transmission Control Protocol** tree of a `PSH, ACK` data segme
 
 ## 6. Test Results
 
-All experiments were executed end-to-end over real localhost TCP sockets (`run_demo.py --delay 0.1`, `seed=42`) and verified with the automated test suite (`python3 -m unittest discover -s tests -v`: **31/31 tests passed in 0.734s**).
+All experiments were executed end-to-end over real localhost TCP sockets (`run_demo.py --delay 0.1`, `seed=42`) and verified with the automated test suite (`python3 -m unittest discover -s tests -v`: **36/36 tests passed**).
 
 ### 6.1 Single-Payload Four-Scenario Comparison (`run_demo.py`, `seed=42`)
 
@@ -376,7 +376,7 @@ All experiments were executed end-to-end over real localhost TCP sockets (`run_d
 | # | Error Mode | Injected Change on Server | Parity Bit (Even) | 2D Parity ($35 \times 8$) | Hamming(7,4) Detection | Hamming(7,4) Correction | Exact Recovery? |
 | :-: | :--- | :--- | :---: | :---: | :---: | :--- | :---: |
 | **1** | `NONE` | None (clean transmission) | `DATA OK` | `DATA OK` | `DATA OK` | `NO CORRECTION NEEDED` | YES (Clean) |
-| **2** | `BIT_FLIP` | Byte 1, bit 3: `'E'` (`01000101`) $\rightarrow$ `'M'` (`01001101`) | `DATA CORRUPTED` | `DATA CORRUPTED` *(row `[1]`, col `[4]`)* | `ERROR DETECTED` *(byte 1 low, pos 3, `011`)* | `CORRECTED (Single-bit error fixed)` | **YES (Fixed)** |
+| **2** | `BIT_FLIP` | Byte 1, bit 3: `'E'` (`01000101`) $\rightarrow$ `'M'` (`01001101`) | `DATA CORRUPTED` | `DATA CORRUPTED` *(row `[1]`, col `[4]`)* | `ERROR DETECTED` *(byte 1 low, pos 3, `011`)* | `CORRECTED (Single-bit correction applied; exact if <=1 bit error in nibble)` | **YES (Fixed)** |
 | **3** | `CHAR_SUB` | Index 26: `'E'` (`01000101`) $\rightarrow$ `'d'` (`01100100`) *[2 bits]* | `DATA OK` *(Missed! 124 1-bits)* | `DATA CORRUPTED` *(cols `[2, 7]`)* | `ERROR DETECTED` *(2 nibbles in byte 26)* | `PARTIAL/UNVERIFIED (Multiple nibbles affected)` | YES (Fixed)* |
 | **4** | `CHAR_INS` | Inserted `'V'` (`01010110`, 4 ones) at index 17 *[35 $\rightarrow$ 36 B]* | `DATA OK` *(Missed! 128 1-bits)* | `DATA CORRUPTED` *(35 vs. 36 rows)* | `ERROR DETECTED` *(70 vs. 72 nibbles)* | `NOT POSSIBLE (Length/Frame Mismatch)` | N/A |
 

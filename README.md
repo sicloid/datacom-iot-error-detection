@@ -41,8 +41,8 @@ iot_error_detection/
 │   ├── error_detection.py      # Parity Bit (Even), 2D Parity (Nx8), Hamming(7,4)
 │   └── error_injection.py      # NONE, BIT_FLIP, CHAR_SUB, CHAR_INS injectors
 ├── tests/
-│   ├── test_algorithms.py      # 28 unit tests for protocol, detection, and injection
-│   └── test_integration.py     # 3 real multi-process TCP tests + 200-trial benchmark
+│   ├── test_algorithms.py      # 30 unit tests for protocol, detection, and injection
+│   └── test_integration.py     # 6 real multi-process TCP tests + 200-trial benchmark
 ├── README.md                   # Project overview and usage instructions
 ├── WIRESHARK_GUIDE.md          # Step-by-step Wireshark capture & live presentation guide
 └── PROJECT_REPORT.md           # Complete academic project report (Sections 1–7)
@@ -114,7 +114,7 @@ python3 client1.py --sensor-id IOT-NODE-01 --auto --seed 123 --count 4
 
 ## Running the Test Suites
 
-Run all **31 tests** (28 algorithm/protocol unit tests + 3 real multi-process TCP integration tests including the 200-trial statistical benchmark):
+Run all **36 tests** (30 algorithm/protocol unit tests + 6 real multi-process TCP integration tests including the 200-trial statistical benchmark):
 
 ```bash
 python3 -m unittest discover -s tests -v
