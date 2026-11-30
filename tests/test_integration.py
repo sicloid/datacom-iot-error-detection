@@ -259,6 +259,219 @@ class TestEndToEndTCP(unittest.TestCase):
         self.assertTrue(rec["hamming_detected"])
         self.assertEqual(rec["hamming_corrected_data"], expected_orig)
 
+    def test_server_char_sub_log_has_no_none(self) -> None:
+        """Regression test [HIGH #1]: server CHAR_SUB log must never print byte[None]/bit[None]."""
+        server_port = _get_free_port()
+        client2_port = _get_free_port()
+        while client2_port == server_port:
+            client2_port = _get_free_port()
+
+        c2_proc = None
+        srv_proc = None
+        try:
+            c2_proc, _c2_lines, c2_t = _start_process_and_wait(
+                [
+                    sys.executable,
+                    os.path.join(BASE_DIR, "client2.py"),
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(client2_port),
+                    "--max-packets",
+                    "1",
+                ],
+                ready_marker="[CLIENT 2] Listening on",
+                env=self.env,
+            )
+            srv_proc, srv_lines, srv_t = _start_process_and_wait(
+                [
+                    sys.executable,
+                    os.path.join(BASE_DIR, "server.py"),
+                    "--listen-host",
+                    "127.0.0.1",
+                    "--listen-port",
+                    str(server_port),
+                    "--client2-host",
+                    "127.0.0.1",
+                    "--client2-port",
+                    str(client2_port),
+                    "--mode",
+                    "CHAR_SUB",
+                    "--seed",
+                    "42",
+                    "--max-packets",
+                    "1",
+                ],
+                ready_marker="[SERVER] Listening on",
+                env=self.env,
+            )
+            c1_res = subprocess.run(
+                [
+                    sys.executable,
+                    os.path.join(BASE_DIR, "client1.py"),
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(server_port),
+                    "--data",
+                    SAMPLE_DATA,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                env=self.env,
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(c1_res.returncode, 0, c1_res.stdout)
+            self.assertEqual(srv_proc.wait(timeout=15), 0)
+            self.assertEqual(c2_proc.wait(timeout=15), 0)
+            srv_t.join(timeout=5)
+            c2_t.join(timeout=5)
+
+            srv_output = "".join(srv_lines)
+            self.assertNotIn("None", srv_output, f"Unexpected 'None' in server CHAR_SUB log:\n{srv_output}")
+            self.assertIn("Char Detail", srv_output)
+        finally:
+            for proc in (srv_proc, c2_proc):
+                if proc is not None:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+
+    def test_client1_invalid_sensor_id_exits_2(self) -> None:
+        """Regression test [MEDIUM #5]: invalid --sensor-id exits cleanly with code 2."""
+        res = subprocess.run(
+            [
+                sys.executable,
+                os.path.join(BASE_DIR, "client1.py"),
+                "--sensor-id",
+                "BAD|ID",
+                "--data",
+                "TEMP=1",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=self.env,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 2, res.stdout)
+        self.assertNotIn("Traceback", res.stdout)
+        self.assertIn("Sensor ID", res.stdout)
+
+    def test_server_survives_empty_data_packet(self) -> None:
+        """Regression test [HIGH #2]: server must survive malformed/empty-DATA packets and keep serving."""
+        server_port = _get_free_port()
+        client2_port = _get_free_port()
+        while client2_port == server_port:
+            client2_port = _get_free_port()
+
+        with tempfile.NamedTemporaryFile(prefix="iot_survive_", suffix=".json", delete=False) as tf:
+            json_out = tf.name
+
+        c2_proc = None
+        srv_proc = None
+        try:
+            c2_proc, _c2_lines, c2_t = _start_process_and_wait(
+                [
+                    sys.executable,
+                    os.path.join(BASE_DIR, "client2.py"),
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(client2_port),
+                    "--max-packets",
+                    "1",
+                    "--json-out",
+                    json_out,
+                ],
+                ready_marker="[CLIENT 2] Listening on",
+                env=self.env,
+            )
+            srv_proc, srv_lines, srv_t = _start_process_and_wait(
+                [
+                    sys.executable,
+                    os.path.join(BASE_DIR, "server.py"),
+                    "--listen-host",
+                    "127.0.0.1",
+                    "--listen-port",
+                    str(server_port),
+                    "--client2-host",
+                    "127.0.0.1",
+                    "--client2-port",
+                    str(client2_port),
+                    "--mode",
+                    "BIT_FLIP",
+                    "--seed",
+                    "7",
+                    "--max-packets",
+                    "1",
+                ],
+                ready_marker="[SERVER] Listening on",
+                env=self.env,
+            )
+
+            # 1. Send a malformed empty-DATA packet directly over TCP
+            with socket.create_connection(("127.0.0.1", server_port), timeout=5.0) as bad_sock:
+                bad_sock.sendall(b"IOT-BAD||PARITY:0;2DPARITY:_00000000;HAMMING:0:\n")
+
+            time.sleep(0.15)
+            # Server must still be alive
+            self.assertIsNone(srv_proc.poll(), f"Server crashed on empty DATA:\n{''.join(srv_lines)}")
+
+            # 2. Send a valid packet via client1.py and confirm it is processed & forwarded
+            c1_res = subprocess.run(
+                [
+                    sys.executable,
+                    os.path.join(BASE_DIR, "client1.py"),
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(server_port),
+                    "--data",
+                    SAMPLE_DATA,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                env=self.env,
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(c1_res.returncode, 0, c1_res.stdout)
+            self.assertEqual(srv_proc.wait(timeout=15), 0)
+            self.assertEqual(c2_proc.wait(timeout=15), 0)
+            srv_t.join(timeout=5)
+            c2_t.join(timeout=5)
+
+            with open(json_out, "r", encoding="utf-8") as fh:
+                records = json.load(fh)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0]["hamming_corrected_data"], SAMPLE_DATA)
+        finally:
+            for proc in (srv_proc, c2_proc):
+                if proc is not None:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+            if os.path.exists(json_out):
+                try:
+                    os.remove(json_out)
+                except OSError:
+                    pass
+
     def test_statistical_benchmark_200_trials(self) -> None:
         """Run 200-trial statistical benchmark per error mode and verify detection/correction rates."""
         trials = 200

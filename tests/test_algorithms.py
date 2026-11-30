@@ -157,7 +157,7 @@ class TestHamming74(unittest.TestCase):
                     self.assertTrue(res["detected"])
                     self.assertEqual(
                         res["correction_status"],
-                        "CORRECTED (Single-bit error fixed)",
+                        "CORRECTED (Single-bit correction applied; exact if <=1 bit error in nibble)",
                     )
                     self.assertEqual(res["corrected_data"], SAMPLE_DATA)
                     self.assertEqual(len(res["error_nibbles"]), 1)
@@ -213,6 +213,20 @@ class TestHamming74(unittest.TestCase):
         )
         self.assertIsNone(res["corrected_data"])
 
+    def test_nonzero_trailing_padding_bits_rejected(self) -> None:
+        """Non-zero unused trailing padding bits in Hamming hex must be rejected."""
+        # len(SAMPLE_DATA) == 35 -> 70 nibbles -> 210 parity bits -> 53 hex chars (212 bits, 2 padding bits)
+        ctrl, _ = compute_hamming(SAMPLE_DATA)
+        count_str, hex_part = ctrl.split(":", 1)
+        last_nibble = int(hex_part[-1], 16)
+        tampered_hex = hex_part[:-1] + f"{(last_nibble | 0x03):X}"
+        self.assertNotEqual(tampered_hex, hex_part)
+        res = verify_hamming(SAMPLE_DATA, f"{count_str}:{tampered_hex}")
+        self.assertEqual(res["status"], "ERROR DETECTED")
+        self.assertTrue(res["detected"])
+        self.assertIsNone(res["corrected_data"])
+        self.assertIn("padding", res["details"].lower())
+
 
 class TestCombinedHelpers(unittest.TestCase):
     def test_compute_all_and_verify_all(self) -> None:
@@ -259,6 +273,16 @@ class TestErrorInjection(unittest.TestCase):
                 for a, b in zip(SAMPLE_DATA.encode("latin-1"), corrupted.encode("latin-1"))
             )
             self.assertEqual(total_bit_diff, 1)
+
+    def test_inject_bit_flip_latin1_high_bit_fallback(self) -> None:
+        """High-bit latin-1 data like '°' (0xB0) must not crash inject_bit_flip."""
+        for seed in range(20):
+            corrupted, info = inject_bit_flip("°", seed=seed)
+            self.assertEqual(len(corrupted), 1)
+            self.assertEqual(info["bits_changed"], 1)
+            self.assertNotIn(corrupted, ("\n", "\r", "|", "\x00"))
+            diff = bin(ord("°") ^ ord(corrupted)).count("1")
+            self.assertEqual(diff, 1)
 
     def test_inject_char_substitution(self) -> None:
         for seed in range(30):
@@ -331,6 +355,7 @@ class TestProtocol(unittest.TestCase):
             "ONLY_ONE|PIPE",
             "|EMPTY_SENSOR|PARITY:0;2DPARITY:0_00000000;HAMMING:0:",
             "S1|DATA|",
+            "S1||PARITY:0;2DPARITY:0_00000000;HAMMING:0:",  # empty DATA
             "S1|DATA|PARITY:0;2DPARITY:0_00000000",  # missing HAMMING
             "S1|DATA|PARITY0;2DPARITY:0;HAMMING:0:",  # missing ':'
         ]
@@ -338,6 +363,9 @@ class TestProtocol(unittest.TestCase):
             with self.subTest(raw=raw):
                 with self.assertRaises(ValueError):
                     parse_packet(raw)
+
+        with self.assertRaisesRegex(ValueError, "DATA field cannot be empty"):
+            parse_packet("S1||PARITY:0;2DPARITY:0_00000000;HAMMING:0:")
 
     def test_socket_send_recv_multiple_packets_and_edge_cases(self) -> None:
         s1, s2 = socket.socketpair()

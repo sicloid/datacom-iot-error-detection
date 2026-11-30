@@ -46,19 +46,23 @@ def inject_bit_flip(data: str, seed: Optional[int] = None) -> Tuple[str, Dict[st
     raw = bytearray(data.encode("latin-1"))
 
     printable_candidates: List[Tuple[int, int]] = []
-    fallback_candidates: List[Tuple[int, int]] = []
+    ascii7_fallback: List[Tuple[int, int]] = []
+    latin1_fallback: List[Tuple[int, int]] = []
 
     for byte_idx, orig_byte in enumerate(raw):
-        for bit_pos in range(7):  # 0..6 keeps 7-bit ASCII
+        for bit_pos in range(8):
             new_byte = orig_byte ^ (1 << bit_pos)
-            if new_byte in _FORBIDDEN_BYTES or new_byte > 127:
+            if new_byte in _FORBIDDEN_BYTES:
                 continue
-            if 32 <= new_byte <= 126:
-                printable_candidates.append((byte_idx, bit_pos))
+            if bit_pos < 7 and new_byte <= 127:
+                if 32 <= new_byte <= 126:
+                    printable_candidates.append((byte_idx, bit_pos))
+                else:
+                    ascii7_fallback.append((byte_idx, bit_pos))
             else:
-                fallback_candidates.append((byte_idx, bit_pos))
+                latin1_fallback.append((byte_idx, bit_pos))
 
-    candidates = printable_candidates if printable_candidates else fallback_candidates
+    candidates = printable_candidates or ascii7_fallback or latin1_fallback
     if not candidates:
         raise ValueError("No safe single-bit flip candidate found for input data.")
 

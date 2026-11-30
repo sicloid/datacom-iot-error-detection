@@ -54,7 +54,7 @@ def print_sender_breakdown(
     # 1. Parity Bit (Even)
     p_val = controls.get("PARITY", "")
     p_meta = meta.get("PARITY", {}) if isinstance(meta, dict) else {}
-    ones_count = p_meta.get("ones_count")
+    ones_count = p_meta.get("total_ones")
     if ones_count is None:
         ones_count = sum(bin(ord(ch)).count("1") for ch in data)
     print(f"  [1] Parity Bit (Even)", flush=True)
@@ -111,16 +111,24 @@ def send_sensor_reading(
     return packet, controls
 
 
-def _validate_custom_data(data: str) -> str | None:
-    if not data:
-        return "Sensor data cannot be empty."
-    if "|" in data or "\n" in data or "\r" in data:
-        return "Sensor data must not contain '|', '\\n', or '\\r'."
+def _validate_field(value: str, field_name: str) -> str | None:
+    if not value:
+        return f"{field_name} cannot be empty."
+    if "|" in value or "\n" in value or "\r" in value:
+        return f"{field_name} must not contain '|', '\\n', or '\\r'."
     try:
-        data.encode("latin-1")
+        value.encode("latin-1")
     except UnicodeEncodeError:
-        return "Sensor data must be encodable in ASCII/latin-1."
+        return f"{field_name} must be encodable in ASCII/latin-1."
     return None
+
+
+def _validate_custom_data(data: str) -> str | None:
+    return _validate_field(data, "Sensor data")
+
+
+def _validate_sensor_id(sensor_id: str) -> str | None:
+    return _validate_field(sensor_id, "Sensor ID")
 
 
 def run_interactive(host: str, port: int, sensor_id: str) -> None:
@@ -187,6 +195,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.data is not None and args.auto:
         parser.error("Use either --data or --auto, not both.")
+
+    sid_err = _validate_sensor_id(args.sensor_id)
+    if sid_err:
+        print(f"[CLIENT 1] Error: {sid_err}", file=sys.stderr, flush=True)
+        return 2
 
     if args.data is None and not args.auto:
         run_interactive(args.host, args.port, args.sensor_id)

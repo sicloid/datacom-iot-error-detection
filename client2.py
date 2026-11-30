@@ -103,7 +103,30 @@ def print_verification_report(
         if error_nibbles:
             nib_summary = f"Affected Nibbles  : {len(error_nibbles)} nibble(s)"
             print(f"  | {_truncate(nib_summary, box_w - 2):<{box_w - 2}} |", flush=True)
+        parity_res = _find_result(results, "parity bit")
+        corr_status_upper = str(ham.get("correction_status", "")).upper()
+        if (
+            ham.get("detected")
+            and corrected_data is not None
+            and ("CORRECTED" in corr_status_upper or "PARTIAL" in corr_status_upper)
+            and parity_res
+            and not parity_res.get("detected", True)
+        ):
+            note_line = (
+                "Note: Parity Bit is DATA OK (even bit flips) -> multi-bit error; "
+                "Hamming(7,4) single-bit fix may not match original data."
+            )
+            print(f"  | {_truncate(note_line, box_w - 2):<{box_w - 2}} |", flush=True)
+            if len(note_line) > box_w - 2:
+                # Print full diagnostic note cleanly below the box as well
+                full_note = note_line
+            else:
+                full_note = None
+        else:
+            full_note = None
         print(f"  +{'-' * box_w}+", flush=True)
+        if full_note:
+            print(f"  [DIAGNOSTIC] {full_note}", flush=True)
 
     print(sep, flush=True)
 

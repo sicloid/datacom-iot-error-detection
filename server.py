@@ -82,10 +82,17 @@ def log_gateway_event(
     print(f"  Original DATA  : {original_data}  (len={len(original_data)})", flush=True)
     print(f"  Error Mode     : {chosen_mode}", flush=True)
     print(f"  Injection Info : {info.get('summary', 'N/A')}", flush=True)
-    if "orig_bin" in info and "new_bin" in info:
+    if chosen_mode == "BIT_FLIP" and "byte_index" in info and "bit_position" in info:
         print(
-            f"  Bit Detail     : byte[{info.get('byte_index')}] bit[{info.get('bit_position')}] "
+            f"  Bit Detail     : byte[{info['byte_index']}] bit[{info['bit_position']}] "
             f"{info['orig_bin']} -> {info['new_bin']}",
+            flush=True,
+        )
+    elif chosen_mode == "CHAR_SUB" and "index" in info:
+        print(
+            f"  Char Detail    : char[{info['index']}] {info.get('orig_char')!r} -> "
+            f"{info.get('new_char')!r} ({info.get('orig_bin')} -> {info.get('new_bin')}, "
+            f"bits_changed={info.get('bits_changed')})",
             flush=True,
         )
     print(f"  Corrupted DATA : {corrupted_data}  (len={len(corrupted_data)})", flush=True)
@@ -147,16 +154,27 @@ def run_server(
                         print(f"[SERVER] Failed to receive/parse packet from {peer}: {exc}", flush=True)
                         continue
 
-                packet_num += 1
+                next_pkt_num = packet_num + 1
                 try:
-                    chosen_mode = _select_mode(mode, packet_num)
+                    chosen_mode = _select_mode(mode, next_pkt_num)
                 except (EOFError, KeyboardInterrupt):
                     print("\n[SERVER] Shutting down.", flush=True)
                     break
 
-                pkt_seed = None if seed is None else seed + packet_num - 1
-                corrupted_data, info = inject_error(original_data, chosen_mode, seed=pkt_seed)
-                forwarded_packet = build_packet(sensor_id, corrupted_data, controls)
+                pkt_seed = None if seed is None else seed + next_pkt_num - 1
+                try:
+                    corrupted_data, info = inject_error(original_data, chosen_mode, seed=pkt_seed)
+                    forwarded_packet = build_packet(sensor_id, corrupted_data, controls)
+                except ValueError as exc:
+                    print(
+                        f"[SERVER] Failed to inject/build packet #{next_pkt_num} "
+                        f"(mode={chosen_mode}): {exc}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    continue
+
+                packet_num = next_pkt_num
 
                 log_gateway_event(
                     packet_num=packet_num,

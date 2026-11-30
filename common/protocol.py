@@ -70,6 +70,8 @@ def parse_packet(raw_line: str) -> Tuple[str, str, Dict[str, str]]:
         raise ValueError(f"Malformed packet (missing second '|' delimiter): {raw_line!r}")
 
     data, control_str = rest.rsplit("|", 1)
+    if not data:
+        raise ValueError("DATA field cannot be empty")
     if not control_str:
         raise ValueError("Malformed packet: empty control information.")
 

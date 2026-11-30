@@ -202,6 +202,11 @@ def _unpack_parity_triplets(num_nibbles: int, parity_hex: str) -> List[Tuple[int
         raise ValueError(f"Invalid hex in Hamming control string: {parity_hex!r}") from exc
 
     needed = num_nibbles * 3
+    padding_bits = bits[needed:]
+    if "1" in padding_bits:
+        raise ValueError(
+            f"Malformed Hamming control string: non-zero trailing padding bits in {parity_hex!r}."
+        )
     bits = bits[:needed]
     return [
         (int(bits[i]), int(bits[i + 1]), int(bits[i + 2]))
@@ -413,11 +418,14 @@ def verify_hamming(data: str, transmitted: str) -> Dict[str, Any]:
 
     if len(error_nibbles) == 1:
         err = error_nibbles[0]
-        correction_status = "CORRECTED (Single-bit error fixed)"
+        correction_status = (
+            "CORRECTED (Single-bit correction applied; exact if <=1 bit error in nibble)"
+        )
         details = (
-            f"Single-bit error detected and corrected at byte {err['byte_index']} "
+            f"Single-bit correction applied at byte {err['byte_index']} "
             f"({err['nibble']} nibble, codeword position {err['error_position']}, "
-            f"syndrome={err['syndrome']:03b})."
+            f"syndrome={err['syndrome']:03b}); exact recovery is guaranteed only if "
+            "at most 1 bit was corrupted in that nibble."
         )
     else:
         correction_status = "PARTIAL/UNVERIFIED (Multiple nibbles affected)"
