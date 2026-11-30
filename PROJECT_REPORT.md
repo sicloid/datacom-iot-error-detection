@@ -301,7 +301,7 @@ $$\text{Codeword positions } [1, 2, 3, 4, 5, 6, 7] = [p_1,\; p_2,\; d_1,\; p_3,\
 
 ## 5. Wireshark Analysis
 
-Live network traffic was captured on the loopback interface (`lo` on Linux / `Adapter for loopback traffic capture` on Windows) while executing the three separate processes (`client1.py`, `server.py`, `client2.py`) across all four scenarios (`NONE`, `BIT_FLIP`, `CHAR_SUB`, `CHAR_INS`).
+Live network traffic was captured on the loopback interface (`lo` on Linux) into the deliverable file **`iot_traffic_capture.pcapng`** (64 total TCP frames across 8 TCP streams, `tcp.stream 0..7`) while executing the three separate processes (`client1.py`, `server.py`, `client2.py`) across all four scenarios (`NONE`, `BIT_FLIP`, `CHAR_SUB`, `CHAR_INS`, `seed=42`).
 
 ### 5.1 Subsection A: Inspecting the TCP Connections and Three-Way Handshake
 
@@ -334,12 +334,12 @@ IOT-NODE-01|TEMP=28.5;HUM=65;AIR=42;PRES=1013.2|PARITY:0;2DPARITY:11001110010001
 
 Comparing the `:5000` (Hop 1) and `:5001` (Hop 2) data segments for the same packet demonstrates how Server-side corruption manifests on the wire:
 
-| Packet | Mode | Hop 1 (`:5000`) Payload Snippet | Hop 2 (`:5001`) Payload Snippet | TCP Payload Len | Control Suffix |
+| Packet | Mode | Hop 1 (`:5000`) Frame & Payload Snippet | Hop 2 (`:5001`) Frame & Payload Snippet | TCP Payload Len | Control Suffix |
 | :---: | :--- | :--- | :--- | :---: | :---: |
-| #1 | `NONE` | `TEMP=28.5;HUM=65;AIR=42;PRES=1013.2` | `TEMP=28.5;HUM=65;AIR=42;PRES=1013.2` | `176 -> 176` | Identical |
-| #2 | `BIT_FLIP` | `TEMP=28.5;HUM=65;AIR=42;PRES=1013.2` | `TMMP=28.5;HUM=65;AIR=42;PRES=1013.2` | `176 -> 176` | Identical |
-| #3 | `CHAR_SUB` | `TEMP=28.5;HUM=65;AIR=42;PRES=1013.2` | `TEMP=28.5;HUM=65;AIR=42;PRdS=1013.2` | `176 -> 176` | Identical |
-| #4 | `CHAR_INS` | `TEMP=28.5;HUM=65;AIR=42;PRES=1013.2` | `TEMP=28.5;HUM=65;VAIR=42;PRES=1013.2` | `176 -> 177` | Identical |
+| #1 | `NONE` | Frame #4 (`41548 -> 5000`): `TEMP=28.5;HUM=65;AIR=42;PRES=1013.2` | Frame #12 (`49090 -> 5001`): `TEMP=28.5;HUM=65;AIR=42;PRES=1013.2` | `176 -> 176` | Identical |
+| #2 | `BIT_FLIP` | Frame #20 (`41550 -> 5000`): `TEMP=28.5;HUM=65;AIR=42;PRES=1013.2` | Frame #28 (`49092 -> 5001`): `TMMP=28.5;HUM=65;AIR=42;PRES=1013.2` | `176 -> 176` | Identical |
+| #3 | `CHAR_SUB` | Frame #36 (`41566 -> 5000`): `TEMP=28.5;HUM=65;AIR=42;PRES=1013.2` | Frame #44 (`49106 -> 5001`): `TEMP=28.5;HUM=65;AIR=42;PRdS=1013.2` | `176 -> 176` | Identical |
+| #4 | `CHAR_INS` | Frame #52 (`41570 -> 5000`): `TEMP=28.5;HUM=65;AIR=42;PRES=1013.2` | Frame #60 (`49118 -> 5001`): `TEMP=28.5;HUM=65;VAIR=42;PRES=1013.2` | `176 -> 177` | Identical |
 
 **Critical Observation:** In every corrupted packet on port `5001`, the **TCP Header** (ports, sequence/acknowledgment numbers, flags, and OS-computed TCP checksum) is completely valid. The corruption exists strictly within the **Application Layer TCP Payload** (`DATA` field). Consequently, TCP's transport layer accepts and delivers the corrupted bytes without error or retransmission, proving why end-to-end application-layer error detection at Client 2 is indispensable.
 
@@ -351,7 +351,7 @@ Inspecting the **Transmission Control Protocol** tree of a `PSH, ACK` data segme
 
 | TCP Field | Observed Value (Example: Hop 1, Packet #1) | Technical Explanation |
 | :--- | :--- | :--- |
-| **Source Port / Destination Port** | `37520` $\rightarrow$ `5000` (Hop 1)<br>`34714` $\rightarrow$ `5001` (Hop 2) | Ephemeral OS-assigned client port communicating with the well-defined listening port of the Server (`5000`) or Client 2 (`5001`). |
+| **Source Port / Destination Port** | `41548` $\rightarrow$ `5000` (Hop 1, Frame #4)<br>`49090` $\rightarrow$ `5001` (Hop 2, Frame #12) | Ephemeral OS-assigned client port communicating with the well-defined listening port of the Server (`5000`) or Client 2 (`5001`). |
 | **Sequence Number (`Seq`)** | `1` (relative) | Byte offset of the first payload byte in this segment after the 1-byte virtual `SYN` sequence space. |
 | **Acknowledgment Number (`Ack`)** | `1` on data segment;<br>`177` (`1 + 176`) on receiver's `ACK` | Cumulative byte offset the receiver expects next. Advancing `Ack` from `1` to `177` confirms error-free transport receipt of all 176 bytes. |
 | **TCP Flags** | `SYN`, `SYN-ACK`, `PSH-ACK`, `ACK`, `FIN-ACK` | Control connection setup (`SYN`), immediate delivery of buffered application data (`PSH`), receipt confirmation (`ACK`), and graceful teardown (`FIN`). |
